@@ -60,6 +60,58 @@ const DEFAULT_ITEMS: &[ItemDef] = &[
     ItemDef { id: "seniority_cert", label: "年資證明", group: "證明文件" },
 ];
 
+/// One-line "when to pick this" hints under STEP 03's options, for people
+/// who don't yet know which 申請項目 fits. Keyed by stable id, so a relabel
+/// keeps its hint and user-added items simply have none. Keep each short
+/// enough to fit one line in the two-column grid (≈14 characters).
+const ITEM_HINTS: &[(&str, &str)] = &[
+    ("register", "首次執業，或歇業後再執業"),
+    ("suspend", "暫時不執業，日後回原機構"),
+    ("resume", "停業結束，回原機構執業"),
+    ("cessation", "離職、不再於該機構執業"),
+    ("dept_change", "執業科別改變"),
+    ("name_change", "申請人改名"),
+    ("inst_change", "市內換到另一家機構"),
+    ("cat_change", "如護士改為護理師"),
+    ("lost_reissue", "執業執照遺失"),
+    ("damage_reissue", "執業執照損壞"),
+    ("renew", "應更新日前 6 個月內申請"),
+];
+
+fn item_hint(id: &str) -> Option<&'static str> {
+    ITEM_HINTS.iter().find(|(k, _)| *k == id).map(|(_, h)| *h)
+}
+
+/// Renders an option label with its parenthesised parts — 護理師(護士),
+/// 執業(現歇業)登記, (科別)變更 — set smaller and gray, so the main word
+/// scans first. Text content is unchanged (copy output uses the raw label).
+fn label_with_parens(label: &str) -> Html {
+    let mut parts: Vec<Html> = Vec::new();
+    let mut buf = String::new();
+    let mut in_paren = false;
+    for ch in label.chars() {
+        match ch {
+            '(' | '（' if !in_paren => {
+                if !buf.is_empty() {
+                    parts.push(html! { {std::mem::take(&mut buf)} });
+                }
+                in_paren = true;
+                buf.push(ch);
+            }
+            ')' | '）' if in_paren => {
+                buf.push(ch);
+                parts.push(html! { <span class="opt-paren">{std::mem::take(&mut buf)}</span> });
+                in_paren = false;
+            }
+            _ => buf.push(ch),
+        }
+    }
+    if !buf.is_empty() {
+        parts.push(html! { {buf} });
+    }
+    html! { <>{for parts}</> }
+}
+
 /// Runtime 申請類別 — the user can add/edit/delete these (see the editor
 /// sheet), so the live list is owned by `App` and persisted under
 /// `STORAGE_CATEGORIES`; `DEFAULT_CATEGORIES` only seeds it. `id` is the
@@ -309,6 +361,10 @@ const ITEM_CONDITIONAL_DOC_CODES: &[ConditionalDoc] = &[ConditionalDoc {
 /// How long the three fields must sit unchanged before the text is copied
 /// automatically.
 const AUTO_COPY_DELAY_MS: u32 = 600;
+/// How long a toast stays up; the 清除重填 toast stays longer so 復原 is
+/// reachable. `.toast-bar` mirrors these as its countdown duration.
+const TOAST_MS: u32 = 2800;
+const UNDO_TOAST_MS: u32 = 6000;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 struct HistoryEntry {
@@ -320,6 +376,8 @@ struct HistoryEntry {
 struct ToastState {
     message: String,
     is_error: bool,
+    // Shows a 復原 button (only after 清除重填) and keeps the toast up longer.
+    undo: bool,
 }
 
 /// Which part of the app a tour step spotlights. `Copy` resolves to a
@@ -364,17 +422,17 @@ const TUTORIAL_STEPS: &[TutorialStep] = &[
         target: None,
     },
     TutorialStep {
-        title: "STEP 01・輸入姓名",
+        title: "1・輸入姓名",
         body: "在這裡輸入申請人姓名，欄位右側的 ✕ 可一鍵清空。",
         target: Some(TourTarget::Name),
     },
     TutorialStep {
-        title: "STEP 02・選擇申請類別",
+        title: "2・選擇申請類別",
         body: "上方頁籤可依類別分組篩選，下方清單為單選；切換申請類別會自動清空已選的申請項目。",
         target: Some(TourTarget::Category),
     },
     TutorialStep {
-        title: "STEP 03・選擇申請項目",
+        title: "3・選擇申請項目",
         body: "申請項目可以複選，能一次勾選多種異動類型，例如同時辦理「機構變更」與「科別變更」。",
         target: Some(TourTarget::Items),
     },
@@ -426,6 +484,32 @@ fn clean_parentheses(text: &str) -> String {
     result
 }
 
+/// A category label that names two titles — 護理師(護士), 助產師(士),
+/// 醫事檢驗師(生) — split into (primary, alternative). A one-character
+/// parenthesis replaces the last character (助產師(士) → 助產士); a longer
+/// one is the whole alternative title (護理師(護士) → 護士). `None` for a
+/// label without a trailing parenthesis.
+fn title_variants(label: &str) -> Option<(String, String)> {
+    let label = label.trim();
+    let open = label.rfind(|c| c == '(' || c == '（')?;
+    let inner_and_close = &label[open..];
+    let close_len = inner_and_close.chars().last().filter(|c| *c == ')' || *c == '）')?.len_utf8();
+    let open_len = inner_and_close.chars().next()?.len_utf8();
+    let main = label[..open].trim().to_string();
+    let inner = label[open + open_len..label.len() - close_len].trim().to_string();
+    if main.is_empty() || inner.is_empty() {
+        return None;
+    }
+    let alt = if inner.chars().count() == 1 {
+        let mut m: Vec<char> = main.chars().collect();
+        m.pop();
+        m.into_iter().collect::<String>() + &inner
+    } else {
+        inner
+    };
+    (alt != main).then_some((main, alt))
+}
+
 fn get_generated_text(
     name: &str,
     category_id: &Option<String>,
@@ -433,6 +517,9 @@ fn get_generated_text(
     categories: &[Category],
     items: &[Item],
     placeholder_mode: bool,
+    // Use the label's alternative title (護士 rather than 護理師) — see
+    // title_variants and App.category_alt.
+    category_alt: bool,
 ) -> (String, bool) {
     let name_trimmed = name.trim();
     let display_name = if name_trimmed.is_empty() {
@@ -444,7 +531,10 @@ fn get_generated_text(
     let category_label = category_id
         .as_ref()
         .and_then(|cat_id| categories.iter().find(|c| &c.id == cat_id))
-        .map(|cat| clean_parentheses(&cat.label))
+        .map(|cat| match (category_alt, title_variants(&cat.label)) {
+            (true, Some((_, alt))) => alt,
+            _ => clean_parentheses(&cat.label),
+        })
         .filter(|s| !s.is_empty());
     let has_category = category_label.is_some();
     let cleaned_category = category_label.unwrap_or_else(|| {
@@ -539,6 +629,42 @@ async fn copy_to_clipboard_async(text: String) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Arrow keys / Home / End inside STEP 02's radio group: move focus to the
+/// neighbouring category and select it, like a native radio group. Works
+/// on the rendered buttons (DOM order = display order) and selects through
+/// a real `click()`, so it reuses the button's own SelectCategory handler.
+fn move_category_focus(e: KeyboardEvent) {
+    let key = e.key();
+    let step: i32 = match key.as_str() {
+        "ArrowRight" | "ArrowDown" => 1,
+        "ArrowLeft" | "ArrowUp" => -1,
+        "Home" | "End" => 0,
+        _ => return,
+    };
+    e.prevent_default();
+    // The window listener treats ←/→ as tour navigation; keep them here.
+    e.stop_propagation();
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
+    let Ok(list) = doc.query_selector_all("#categoryCard [role=radio]") else { return };
+    let len = list.length() as i32;
+    if len == 0 {
+        return;
+    }
+    let current = e.target().and_then(|t| t.dyn_into::<web_sys::Node>().ok());
+    let idx = (0..len)
+        .find(|&k| list.get(k as u32).as_ref() == current.as_ref())
+        .unwrap_or(0);
+    let next = match key.as_str() {
+        "Home" => 0,
+        "End" => len - 1,
+        _ => (idx + step).rem_euclid(len),
+    };
+    if let Some(el) = list.get(next as u32).and_then(|n| n.dyn_into::<web_sys::HtmlElement>().ok()) {
+        let _ = el.focus();
+        el.click();
+    }
+}
+
 /// What the clipboard holds relative to the form — shown in place of a
 /// copy button, because a permanent button made people press it even
 /// though auto-copy had already run.
@@ -575,6 +701,7 @@ enum Msg {
     UpdateName(String),
     ClearName,
     SelectCategory(String),
+    SetCategoryAlt(bool),
     ToggleItem(String),
     SelectTab(String),
     ToggleDoc(u8),
@@ -588,6 +715,7 @@ enum Msg {
     ToggleHistory,
     ClearHistory,
     ResetAll,
+    UndoReset,
     HideSuggestions,
     ShowSuggestions,
     SelectSuggestion(String),
@@ -747,6 +875,7 @@ impl EditorState {
 struct FormSnapshot {
     name: String,
     category: Option<String>,
+    category_alt: bool,
     items: Vec<String>,
     group_tab: String,
     checked_docs: HashSet<u8>,
@@ -768,6 +897,9 @@ struct App {
     selected_category: Option<String>,
     selected_items: Vec<String>,
     selected_group_tab: String,
+    // The selected category is used under its alternative title (護士 for
+    // 護理師(護士)). Reset whenever the category changes.
+    category_alt: bool,
     // Ticked 應備文件, by document code. Session-only and deliberately not
     // persisted — it tracks one visit to the counter, not a standing list.
     checked_docs: HashSet<u8>,
@@ -786,6 +918,9 @@ struct App {
     tutorial_scrolled_step: Option<usize>,
     // Taken when the tour opens (`Some`), restored and cleared on skip/finish.
     tour_snapshot: Option<FormSnapshot>,
+    // What 清除重填 wiped, kept until its toast goes away so 復原 can put it
+    // back — the header button sits right next to 複製紀錄 and is easy to hit.
+    reset_undo: Option<FormSnapshot>,
     // Bumped on every step change and on every real (non-demo) field edit;
     // each scheduled demo message carries the generation it was scheduled
     // under and is a no-op if that no longer matches, which is how a step
@@ -921,6 +1056,7 @@ impl Component for App {
             selected_category: None,
             selected_items: Vec::new(),
             selected_group_tab: "全部".to_string(),
+            category_alt: false,
             checked_docs: HashSet::new(),
             copy_history,
             recent_names,
@@ -937,6 +1073,7 @@ impl Component for App {
             // "". Restoring an empty string on `close_tour` matched no tab and
             // no category's `group`, silently emptying STEP 02's grid for
             // every first-time visitor who skipped or finished the tour.
+            reset_undo: None,
             tour_snapshot: if tutorial_seen {
                 None
             } else {
@@ -981,8 +1118,20 @@ impl Component for App {
                 true
             }
             Msg::SelectCategory(cat_id) => {
+                if self.selected_category.as_ref() != Some(&cat_id) {
+                    self.category_alt = false;
+                }
                 self.selected_category = Some(cat_id);
                 self.selected_items.clear();
+                self.interrupt_demo();
+                self.schedule_auto_copy(ctx);
+                true
+            }
+            Msg::SetCategoryAlt(alt) => {
+                if self.category_alt == alt {
+                    return false;
+                }
+                self.category_alt = alt;
                 self.interrupt_demo();
                 self.schedule_auto_copy(ctx);
                 true
@@ -1025,6 +1174,7 @@ impl Component for App {
                     self.toast = Some(ToastState {
                         message: "請先輸入申請人姓名".to_string(),
                         is_error: true,
+                        undo: false,
                     });
                     self.schedule_toast_clear(ctx);
                     return true;
@@ -1033,6 +1183,7 @@ impl Component for App {
                     self.toast = Some(ToastState {
                         message: "請先選擇申請類別".to_string(),
                         is_error: true,
+                        undo: false,
                     });
                     self.schedule_toast_clear(ctx);
                     return true;
@@ -1041,6 +1192,7 @@ impl Component for App {
                     self.toast = Some(ToastState {
                         message: "請至少選擇一個申請項目".to_string(),
                         is_error: true,
+                        undo: false,
                     });
                     self.schedule_toast_clear(ctx);
                     return true;
@@ -1054,6 +1206,7 @@ impl Component for App {
                     &self.categories,
                     &self.items,
                     false,
+                    self.category_alt,
                 );
 
                 // Copy async
@@ -1079,6 +1232,7 @@ impl Component for App {
                 self.toast = Some(ToastState {
                     message: format!("已複製：{}", text),
                     is_error: false,
+                    undo: false,
                 });
                 self.schedule_toast_clear(ctx);
 
@@ -1093,6 +1247,7 @@ impl Component for App {
                 self.toast = Some(ToastState {
                     message: "複製失敗，請手動選取複製".to_string(),
                     is_error: true,
+                    undo: false,
                 });
                 self.schedule_toast_clear(ctx);
                 true
@@ -1112,6 +1267,7 @@ impl Component for App {
                     &self.categories,
                     &self.items,
                     false,
+                    self.category_alt,
                 );
                 if !is_complete || text == self.last_copied_text {
                     return false;
@@ -1180,11 +1336,24 @@ impl Component for App {
                 self.toast = Some(ToastState {
                     message: "已清除複製紀錄與最近使用姓名".to_string(),
                     is_error: false,
+                    undo: false,
                 });
                 self.schedule_toast_clear(ctx);
                 true
             }
             Msg::ResetAll => {
+                let had_input = !self.applicant_name.trim().is_empty()
+                    || self.selected_category.is_some()
+                    || !self.selected_items.is_empty()
+                    || !self.checked_docs.is_empty();
+                self.reset_undo = had_input.then(|| FormSnapshot {
+                    name: self.applicant_name.clone(),
+                    category: self.selected_category.clone(),
+                    category_alt: self.category_alt,
+                    items: self.selected_items.clone(),
+                    group_tab: self.selected_group_tab.clone(),
+                    checked_docs: self.checked_docs.clone(),
+                });
                 self.applicant_name.clear();
                 self.selected_category = None;
                 self.selected_items.clear();
@@ -1195,6 +1364,29 @@ impl Component for App {
                 self.toast = Some(ToastState {
                     message: "已清除所有選擇".to_string(),
                     is_error: false,
+                    undo: had_input,
+                });
+                if had_input {
+                    self.schedule_toast_clear_after(ctx, UNDO_TOAST_MS);
+                } else {
+                    self.schedule_toast_clear(ctx);
+                }
+                true
+            }
+            Msg::UndoReset => {
+                let Some(snap) = self.reset_undo.take() else { return false };
+                self.applicant_name = snap.name;
+                self.selected_category = snap.category;
+                self.category_alt = snap.category_alt;
+                self.selected_items = snap.items;
+                self.selected_group_tab = snap.group_tab;
+                self.checked_docs = snap.checked_docs;
+                self.interrupt_demo();
+                self.schedule_auto_copy(ctx);
+                self.toast = Some(ToastState {
+                    message: "已復原".to_string(),
+                    is_error: false,
+                    undo: false,
                 });
                 self.schedule_toast_clear(ctx);
                 true
@@ -1226,6 +1418,8 @@ impl Component for App {
             }
             Msg::HideToast => {
                 self.toast = None;
+                // The 復原 window closes with its toast.
+                self.reset_undo = None;
                 true
             }
             Msg::ResetMorph => {
@@ -1255,6 +1449,7 @@ impl Component for App {
                 self.toast = Some(ToastState {
                     message: "感謝安裝！現在可以從桌面開啟".to_string(),
                     is_error: false,
+                    undo: false,
                 });
                 self.schedule_toast_clear(ctx);
                 true
@@ -1263,6 +1458,7 @@ impl Component for App {
                 self.tour_snapshot = Some(FormSnapshot {
                     name: self.applicant_name.clone(),
                     category: self.selected_category.clone(),
+                    category_alt: self.category_alt,
                     items: self.selected_items.clone(),
                     group_tab: self.selected_group_tab.clone(),
                     checked_docs: self.checked_docs.clone(),
@@ -1546,6 +1742,7 @@ impl Component for App {
                         self.toast = Some(ToastState {
                             message: format!("已儲存{}", kind.noun()),
                             is_error: false,
+                            undo: false,
                         });
                         self.schedule_toast_clear(ctx);
                     }
@@ -1639,6 +1836,7 @@ impl Component for App {
             &self.categories,
             &self.items,
             true,
+            self.category_alt,
         );
 
         let has_any_input = !self.applicant_name.trim().is_empty()
@@ -1646,8 +1844,11 @@ impl Component for App {
             || !self.selected_items.is_empty();
         let show_result = is_complete || has_any_input;
 
-        let desktop_preview_text = if show_result { &combined_text } else { "請依序填寫左側欄位" };
-        let mobile_preview_text = if show_result { &combined_text } else { "請填寫上方欄位" };
+        // Before anything is filled in, the preview shows the sentence's shape
+        // with its blanks — （請輸入姓名）申辦（請選擇類別）（請選擇項目） — so a
+        // first-time user sees what the tool will produce.
+        let desktop_preview_text = &combined_text;
+        let mobile_preview_text = &combined_text;
 
         // Step completion tags replace the old progress dots
         let is_name_filled = !self.applicant_name.trim().is_empty();
@@ -1721,6 +1922,7 @@ impl Component for App {
             &self.categories,
             &self.items,
             false,
+            self.category_alt,
         );
         // During the tour nothing is really copied, but the Copy step should
         // still show what a finished form looks like — so a complete demo
@@ -1749,13 +1951,6 @@ impl Component for App {
             ClipStatus::Copied if updated => "剪貼簿已更新，可直接貼上".to_string(),
             ClipStatus::Copied => "已複製，可直接貼上".to_string(),
             ClipStatus::Failed => "瀏覽器未允許自動複製".to_string(),
-        };
-        let clip_short: &str = match clip_status {
-            ClipStatus::Incomplete => "未完成",
-            ClipStatus::Pending => "複製中…",
-            ClipStatus::Copied if updated => "已更新",
-            ClipStatus::Copied => "已複製",
-            ClipStatus::Failed => "未複製",
         };
         let clip_class = match clip_status {
             ClipStatus::Incomplete => "clip-incomplete",
@@ -1817,6 +2012,7 @@ impl Component for App {
                                         <polyline points="12 8 12 12 14 14"/>
                                         <circle cx="12" cy="12" r="10"/>
                                     </svg>
+                                    <span class="nav-btn-label">{"複製紀錄"}</span>
                                     {if !self.copy_history.is_empty() {
                                         html! { <span class="history-badge">{self.copy_history.len()}</span> }
                                     } else {
@@ -1847,6 +2043,7 @@ impl Component for App {
                                     <path d="M21 12a9 9 0 01-9 9 9.75 9.75 0 01-6.74-2.74L3 16"/>
                                     <path d="M3 21v-5h5"/>
                                 </svg>
+                                <span class="nav-btn-label">{"清除重填"}</span>
                             </button>
                         </div>
                         // Labelled rather than icon-only: the tour is opt-in
@@ -1877,10 +2074,7 @@ impl Component for App {
                         // STEP 01 — name
                         <section id="nameCard" class={classes!("card", "anim-in", is_name_target.then_some("tutorial-target"))} aria-label="輸入申請人姓名">
                             <div class="card-head">
-                                <div>
-                                    <div class="card-kicker">{"STEP 01"}</div>
-                                    <div class="card-title">{"申請人姓名"}</div>
-                                </div>
+                                <div class="card-title"><span class="step-num" aria-hidden="true">{"1"}</span>{"申請人姓名"}</div>
                                 <span class={name_tag_class}>{name_tag_label}</span>
                             </div>
                             <div class="name-field">
@@ -1940,13 +2134,10 @@ impl Component for App {
                         // STEP 02 — category
                         <section id="categoryCard" class={classes!("card", "anim-in", "anim-in-2", is_category_target.then_some("tutorial-target"))} aria-label="選擇申請類別">
                             <div class="card-head">
-                                <div>
-                                    <div class="card-kicker">{"STEP 02"}</div>
-                                    <div class="card-title">{"申請類別"}</div>
-                                </div>
+                                <div class="card-title"><span class="step-num" aria-hidden="true">{"2"}</span>{"申請類別"}</div>
                                 <div class="tag-group">
+                                    {self.view_title_switch(ctx)}
                                     {self.view_edit_btn(ctx, EditorKind::Categories)}
-                                    <span class="tag tag-outline tag-mode">{"單選"}</span>
                                     <span class={cat_tag_class}>{cat_tag_label}</span>
                                 </div>
                             </div>
@@ -1969,6 +2160,10 @@ impl Component for App {
                             // titled section per 科別 (same look as STEP 03's 分類)
                             // instead of one long undifferentiated grid. A specific
                             // tab already is a single 科別 and keeps the flat grid.
+                            // One radio group: a single Tab stop (the chosen
+                            // category, else the first shown) and arrow keys to
+                            // move — see view_category_btn.
+                            <div class="cat-radiogroup" role="radiogroup" aria-label="申請類別">
                             {if self.selected_group_tab == "全部" {
                                 html! {
                                     <div class="items-groups cat-groups">
@@ -1992,19 +2187,16 @@ impl Component for App {
                             } else {
                                 self.view_category_cluster(ctx, &filtered_categories)
                             }}
+                            </div>
                             {if is_category_target { self.view_tour_panel(ctx, tour_idx.unwrap(), "tutorial-panel-below") } else { html! {} }}
                         </section>
 
                         // STEP 03 — items
                         <section id="itemsCard" class={classes!("card", "anim-in", "anim-in-3", is_items_target.then_some("tutorial-target"))} aria-label="選擇申請項目">
                             <div class="card-head">
-                                <div>
-                                    <div class="card-kicker">{"STEP 03"}</div>
-                                    <div class="card-title">{"申請項目"}</div>
-                                </div>
+                                <div class="card-title"><span class="step-num" aria-hidden="true">{"3"}</span>{"申請項目"}</div>
                                 <div class="tag-group">
                                     {self.view_edit_btn(ctx, EditorKind::Items)}
-                                    <span class="tag tag-outline tag-mode">{"複選"}</span>
                                     <span class={items_tag_class}>{items_tag_label}</span>
                                 </div>
                             </div>
@@ -2037,7 +2229,14 @@ impl Component for App {
                                                     html! {}
                                                 }}
                                             </span>
-                                            {item.label.clone()}
+                                            <span class="item-text">
+                                                <span class="item-label">{label_with_parens(&item.label)}</span>
+                                                {if let Some(hint) = item_hint(&item.id) {
+                                                    html! { <span class="item-hint">{hint}</span> }
+                                                } else {
+                                                    html! {}
+                                                }}
+                                            </span>
                                         </button>
                                     }
                                 })}
@@ -2054,10 +2253,9 @@ impl Component for App {
 
                         <section id="resultCard" class={classes!("card", (is_copy_target && is_desktop).then_some("tutorial-target"))}>
                             <div class="card-head card-head-center">
+                                // No status tag here: the status line below already
+                                // says it, and the green preview shows it.
                                 <div class="card-title">{"產生結果"}</div>
-                                <span class={if is_copied { "tag tag-accent" } else { "tag tag-neutral" }}>
-                                    {clip_short}
-                                </span>
                             </div>
                             <div class={classes!("preview-box", is_copied.then_some("copied"))}>
                                 <p id="outputResult" class={classes!("preview-text", (!show_result).then_some("placeholder"))}>
@@ -2222,27 +2420,20 @@ impl Component for App {
 
                 // ─── Sticky mobile bar (shown below 800px) ───
                 <div class={classes!("mobile-bar", mobile_bar_lifted.then_some("tutorial-lift"))}>
-                    <div
-                        id="mobilePreview"
-                        class={if !show_result {
-                            "mobile-preview placeholder"
-                        } else if is_copied {
-                            "mobile-preview ready"
-                        } else {
-                            "mobile-preview"
-                        }}
-                    >
-                        {mobile_preview_text}
-                    </div>
+                    // One block: what the clipboard holds, then the sentence
+                    // itself. Only a refused auto-copy swaps it for a button.
                     {if clip_status == ClipStatus::Failed {
                         html! {
-                            <button
-                                class={classes!("btn", "btn-copy", "mobile-copy-btn", (is_copy_target && !is_desktop).then_some("tutorial-target"))}
-                                id="mobileCopyBtn"
-                                onclick={ctx.link().callback(|_| Msg::CopyText)}
-                            >
-                                {"複製主旨"}
-                            </button>
+                            <>
+                                <div id="mobilePreview" class="mobile-preview">{mobile_preview_text}</div>
+                                <button
+                                    class={classes!("btn", "btn-copy", "mobile-copy-btn", (is_copy_target && !is_desktop).then_some("tutorial-target"))}
+                                    id="mobileCopyBtn"
+                                    onclick={ctx.link().callback(|_| Msg::CopyText)}
+                                >
+                                    {"複製主旨"}
+                                </button>
+                            </>
                         }
                     } else {
                         html! {
@@ -2252,8 +2443,11 @@ impl Component for App {
                                 role="status"
                                 aria-live="polite"
                             >
-                                {clip_icon(clip_status)}
-                                <span>{clip_text.clone()}</span>
+                                <span class="mobile-clip-line">
+                                    {clip_icon(clip_status)}
+                                    <span>{clip_text.clone()}</span>
+                                </span>
+                                <span class={classes!("mobile-clip-text", (!show_result).then_some("placeholder"))}>{mobile_preview_text}</span>
                             </div>
                         }
                     }}
@@ -2273,7 +2467,16 @@ impl Component for App {
                                     }}
                                 </svg>
                                 <span id="toastContent">{&t.message}</span>
-                                <div class="toast-bar"></div>
+                                {if t.undo {
+                                    html! {
+                                        <button type="button" class="toast-undo" onclick={ctx.link().callback(|_| Msg::UndoReset)}>
+                                            {"復原"}
+                                        </button>
+                                    }
+                                } else {
+                                    html! {}
+                                }}
+                                <div class="toast-bar" style={format!("animation-duration: {}ms", if t.undo { UNDO_TOAST_MS } else { TOAST_MS })}></div>
                             </div>
                         </div>
                     }
@@ -2326,6 +2529,7 @@ impl App {
             &self.categories,
             &self.items,
             false,
+            self.category_alt,
         );
         if !is_complete || text == self.last_copied_text {
             return;
@@ -2374,8 +2578,12 @@ impl App {
     }
 
     fn schedule_toast_clear(&mut self, ctx: &Context<Self>) {
+        self.schedule_toast_clear_after(ctx, TOAST_MS);
+    }
+
+    fn schedule_toast_clear_after(&mut self, ctx: &Context<Self>, ms: u32) {
         let link = ctx.link().clone();
-        self.toast_timeout = Some(Timeout::new(2800, move || {
+        self.toast_timeout = Some(Timeout::new(ms, move || {
             link.send_message(Msg::HideToast);
         }));
     }
@@ -2551,6 +2759,7 @@ impl App {
         if let Some(snap) = self.tour_snapshot.as_mut() {
             snap.name = self.applicant_name.clone();
             snap.category = self.selected_category.clone();
+            snap.category_alt = self.category_alt;
             snap.items = self.selected_items.clone();
             snap.group_tab = self.selected_group_tab.clone();
             snap.checked_docs = self.checked_docs.clone();
@@ -2569,6 +2778,7 @@ impl App {
         if let Some(snap) = self.tour_snapshot.take() {
             self.applicant_name = snap.name;
             self.selected_category = snap.category;
+            self.category_alt = snap.category_alt;
             self.selected_items = snap.items;
             self.selected_group_tab = snap.group_tab;
             self.checked_docs = snap.checked_docs;
@@ -2584,6 +2794,7 @@ impl App {
         self.toast = Some(ToastState {
             message: "教學結束，祝使用順利！".to_string(),
             is_error: false,
+            undo: false,
         });
         self.schedule_toast_clear(ctx);
     }
@@ -2670,15 +2881,95 @@ impl App {
     fn view_category_btn(&self, ctx: &Context<Self>, cat: &Category) -> Html {
         let cat_id = cat.id.clone();
         let selected = self.selected_category.as_ref() == Some(&cat_id);
+        let is_tab_stop = self.category_tab_stop().as_deref() == Some(cat.id.as_str());
         html! {
             <button
                 type="button"
+                role="radio"
+                aria-checked={if selected { "true" } else { "false" }}
+                tabindex={if is_tab_stop { "0" } else { "-1" }}
                 class={if selected { "btn opt-btn selected" } else { "btn opt-btn" }}
-                aria-pressed={if selected { "true" } else { "false" }}
                 onclick={ctx.link().callback(move |_| Msg::SelectCategory(cat_id.clone()))}
+                onkeydown={Callback::from(move_category_focus)}
             >
-                {cat.label.clone()}
+                <span>{label_with_parens(&cat.label)}</span>
             </button>
+        }
+    }
+
+    /// The categories in the order STEP 02 currently shows them: per 科別
+    /// (「全部」) or the one tab, each split by 子分類 in first-appearance
+    /// order with blank 子分類 last — mirroring view_category_cluster.
+    fn visible_categories_in_order(&self) -> Vec<&Category> {
+        fn by_cluster<'a>(members: Vec<&'a Category>) -> Vec<&'a Category> {
+            let mut subs: Vec<&str> = Vec::new();
+            for c in &members {
+                let t = c.sub().trim();
+                if !t.is_empty() && !subs.contains(&t) {
+                    subs.push(t);
+                }
+            }
+            if subs.is_empty() {
+                return members;
+            }
+            let mut out: Vec<&Category> = Vec::new();
+            for sub in subs.iter().copied().chain(std::iter::once("")) {
+                out.extend(members.iter().copied().filter(|c| c.sub().trim() == sub));
+            }
+            out
+        }
+        if self.selected_group_tab == "全部" {
+            self.groups
+                .iter()
+                .flat_map(|g| by_cluster(self.categories.iter().filter(|c| &c.group == g).collect()))
+                .collect()
+        } else {
+            by_cluster(self.categories.iter().filter(|c| c.group == self.selected_group_tab).collect())
+        }
+    }
+
+    /// The one category button reachable with Tab: the selected one if it's
+    /// on screen, otherwise the first shown.
+    fn category_tab_stop(&self) -> Option<String> {
+        let visible = self.visible_categories_in_order();
+        self.selected_category
+            .as_ref()
+            .filter(|id| visible.iter().any(|c| &&c.id == id))
+            .cloned()
+            .or_else(|| visible.first().map(|c| c.id.clone()))
+    }
+
+    /// 稱謂 switch for a selected category that names two titles (護理師 /
+    /// 護士): picks which one the subject line uses. Hidden otherwise.
+    fn view_title_switch(&self, ctx: &Context<Self>) -> Html {
+        let Some((main, alt)) = self
+            .selected_category
+            .as_ref()
+            .and_then(|id| self.categories.iter().find(|c| &c.id == id))
+            .and_then(|c| title_variants(&c.label))
+        else {
+            return html! {};
+        };
+        let option = |label: String, is_alt: bool| {
+            let on = self.category_alt == is_alt;
+            html! {
+                <button
+                    type="button"
+                    role="radio"
+                    aria-checked={if on { "true" } else { "false" }}
+                    class={classes!("title-switch-btn", on.then_some("active"))}
+                    onclick={ctx.link().callback(move |_| Msg::SetCategoryAlt(is_alt))}
+                >
+                    {label}
+                </button>
+            }
+        };
+        html! {
+            <div class="title-switch" role="radiogroup" aria-label="主旨使用的稱謂">
+                <span class="title-switch-label">{"稱謂"}</span>
+                {option(main, false)}
+                {option(alt, true)}
+            </div>
         }
     }
 

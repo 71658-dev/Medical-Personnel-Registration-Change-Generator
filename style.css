@@ -7,7 +7,9 @@
     --color-bg: #f2f2f7;
     --color-surface: #ffffff;
     --color-text: #000000;
-    --color-accent: #0088ff;
+    /* Darkened from iOS #0088ff (≈3.4:1 on the cards) to the ramp's 700
+       step (≈5.6:1) so 11–14px accent labels pass WCAG AA. */
+    --color-accent: #0068cc;
     --color-accent-2: #6155f5;
     /* Hairline separator — iOS rules cards and lists with a 0.5px line at
        12% black, not the heavier gray a bordered design system would use. */
@@ -23,9 +25,11 @@
 
     /* iOS label ramp — secondary/tertiary text is the label color at
        reduced alpha so it tints with whatever it sits on. */
-    --color-text-secondary: rgba(60, 60, 67, 0.6);
-    --color-text-muted: rgba(60, 60, 67, 0.5);
-    --color-text-tertiary: rgba(60, 60, 67, 0.4);
+    /* Alphas raised from iOS 0.6/0.5/0.4 — at 11–13px those measured
+       ≈2.1–3.4:1 on the cards; these land at ≈4.5:1 or better. */
+    --color-text-secondary: rgba(60, 60, 67, 0.82);
+    --color-text-muted: rgba(60, 60, 67, 0.78);
+    --color-text-tertiary: rgba(60, 60, 67, 0.74);
 
     /* Recessed fill — the iOS pattern for controls sunk into a white
        surface (text fields, the result preview box) rather than the
@@ -165,9 +169,9 @@ img { display: block; max-width: 100%; }
 .btn-primary {
     background: var(--color-accent);
     color: #fff;
-    box-shadow: 0 2px 8px rgba(0, 136, 255, 0.35);
+    box-shadow: 0 2px 8px rgba(0, 104, 204, 0.35);
 }
-.btn-primary:hover:not(:disabled) { background: var(--color-accent-500); }
+.btn-primary:hover:not(:disabled) { background: var(--color-accent-600); }
 .btn-primary:active:not(:disabled) { transform: scale(0.96); }
 
 /* Tinted, not outlined — the iOS secondary shape is accent text on the
@@ -258,11 +262,30 @@ img { display: block; max-width: 100%; }
     color: var(--color-accent);
 }
 .card-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     font-family: var(--font-heading);
     font-weight: var(--font-heading-weight);
     font-size: 17px;
     line-height: 22px;
     margin-top: 2px;
+}
+/* The three questions are a real sequence, so they're numbered — as a
+   plain digit, replacing the old all-caps "STEP 01" kicker. */
+.step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--color-accent);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
 }
 .card-head {
     display: flex;
@@ -360,6 +383,10 @@ img { display: block; max-width: 100%; }
     color: var(--color-accent);
 }
 .nav-icon-btn:hover { background: transparent; transform: scale(1.18) translateY(-2px); }
+/* Labelled on desktop: an icon-only red arrow read as "reload", not as the
+   destructive 清除重填 it is. Below 800px the label drops (see Responsive). */
+.nav-icon-btn:has(.nav-btn-label) { width: auto; padding: 0 12px; gap: 5px; font-size: 13px; }
+.nav-icon-btn:has(.nav-btn-label):hover { transform: none; background: var(--color-fill); }
 .nav-icon-btn:active { transform: scale(0.86); }
 /* 清除重填 is the one destructive action in the header. */
 .nav-icon-btn-danger { color: var(--color-danger); }
@@ -418,26 +445,25 @@ img { display: block; max-width: 100%; }
     width: 60vmax;
     height: 60vmax;
     border-radius: 50%;
+    /* Static on purpose: drifting blobs under the glass surfaces forced
+       every blur layer to re-composite each frame. medgenBlob* keyframes
+       are kept but unused. */
     filter: blur(40px);
-    will-change: transform;
 }
 .app-bg-blob-a {
     top: -25vmax;
     left: -20vmax;
-    background: radial-gradient(circle at center, rgba(0, 136, 255, 0.28) 0%, transparent 65%);
-    animation: medgenBlobA 22s ease-in-out infinite alternate;
+    background: radial-gradient(circle at center, rgba(0, 104, 204, 0.28) 0%, transparent 65%);
 }
 .app-bg-blob-b {
     top: -10vmax;
     right: -25vmax;
     background: radial-gradient(circle at center, rgba(97, 85, 245, 0.22) 0%, transparent 65%);
-    animation: medgenBlobB 26s ease-in-out infinite alternate;
 }
 .app-bg-blob-c {
     bottom: -30vmax;
     left: 20vw;
     background: radial-gradient(circle at center, rgba(0, 200, 179, 0.22) 0%, transparent 65%);
-    animation: medgenBlobC 30s ease-in-out infinite alternate;
 }
 .app-layout {
     flex: 1;
@@ -647,9 +673,10 @@ img { display: block; max-width: 100%; }
     font-size: 14px;
     border-radius: 10px;
     border: none;
-    background: rgba(255, 255, 255, 0.55);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    /* Near-opaque, no backdrop-filter: thirty-odd chips each re-blurring
+       on scroll was the main paint cost (blank chips on slower PCs). They
+       sit on a glass card already, so a per-chip blur added cost, not look. */
+    background: rgba(255, 255, 255, 0.92);
     color: #1a1a1a;
     font-weight: 400;
     box-shadow:
@@ -658,26 +685,57 @@ img { display: block; max-width: 100%; }
         0 1px 2px rgba(0, 0, 0, 0.10);
     transition: transform 0.12s ease;
 }
-.opt-btn:hover { background: rgba(255, 255, 255, 0.75); }
+.opt-btn:hover { background: #fff; }
 .opt-btn:active { transform: scale(0.95); }
 .opt-btn.selected {
     color: var(--color-accent);
     font-weight: 600;
     box-shadow:
-        inset 0 0 0 1.5px rgba(0, 136, 255, 0.55),
+        inset 0 0 0 1.5px rgba(0, 104, 204, 0.55),
         0 6px 20px rgba(0, 0, 0, 0.14),
         0 1px 2px rgba(0, 0, 0, 0.10);
     animation: medgenBounceIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
-.item-btn { gap: 8px; }
+/* The control's shape says single vs. multiple, replacing the 單選/複選
+   tags: categories get a radio dot, items keep their square checkbox. */
+.cat-grid .opt-btn { gap: 8px; }
+.cat-grid .opt-btn::before {
+    content: "";
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px rgba(60, 60, 67, 0.45);
+}
+.cat-grid .opt-btn.selected::before {
+    box-shadow: inset 0 0 0 5px var(--color-accent);
+}
+.item-btn { gap: 8px; align-items: flex-start; }
+.item-btn .check-box { margin-top: 2px; }
+.item-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+/* The hint says when to pick the item. It wraps freely below 1200px; the
+   wide layout keeps it to one line because its no-scroll height budget
+   assumes that (see the wide-desktop block). */
+.item-hint {
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+    color: var(--color-text-secondary);
+}
+.opt-btn.selected .item-hint { color: var(--color-accent-700); }
+/* Parenthesised parts of a label — (護士), (現歇業), (科別) — recede so
+   the main word scans first. */
+.opt-paren { font-size: 0.86em; font-weight: 400; color: var(--color-text-secondary); }
+.opt-btn.selected .opt-paren { color: inherit; opacity: 0.8; }
 .check-box {
     width: 16px;
     height: 16px;
     flex-shrink: 0;
     border-radius: 4px;
     border: none;
-    box-shadow: inset 0 0 0 1.5px rgba(60, 60, 67, 0.3);
+    box-shadow: inset 0 0 0 1.5px rgba(60, 60, 67, 0.45);
     background: transparent;
     display: flex;
     align-items: center;
@@ -710,7 +768,7 @@ img { display: block; max-width: 100%; }
     line-height: 21px;
     color: var(--color-text);
 }
-.preview-text.placeholder { color: rgba(60, 60, 67, 0.3); }
+.preview-text.placeholder { color: var(--color-text-tertiary); font-weight: 400; }
 
 .btn-copy {
     justify-content: center;
@@ -718,7 +776,7 @@ img { display: block; max-width: 100%; }
     font-size: 17px;
     background: var(--color-accent);
     color: #fff;
-    box-shadow: 0 4px 10px rgba(0, 136, 255, 0.35);
+    box-shadow: 0 4px 10px rgba(0, 104, 204, 0.35);
 }
 .btn-copy:hover:not(:disabled) { transform: scale(1.015); }
 .btn-copy:active:not(:disabled) { transform: scale(0.96); }
@@ -796,15 +854,31 @@ img { display: block; max-width: 100%; }
 .copy-btn-anchor .btn-copy { flex-basis: 100%; }
 .mobile-clip-status {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    height: 44px;
-    border-radius: var(--radius-capsule);
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 14px;
+    border-radius: var(--radius-lg);
     background: var(--color-fill);
-    font-size: 14px;
+}
+.mobile-clip-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
     font-weight: 600;
 }
+.mobile-clip-text {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-text);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.mobile-clip-text.placeholder { font-weight: 400; color: var(--color-text-tertiary); }
+.mobile-clip-status.clip-copied .mobile-clip-text { color: var(--color-success-text); }
 .mobile-clip-status.clip-copied { background: var(--color-success-fill); }
 
 /* ═══════════════════════════════════════
@@ -905,7 +979,7 @@ img { display: block; max-width: 100%; }
     padding: var(--space-4);
     text-align: center;
     font-size: 13px;
-    color: rgba(60, 60, 67, 0.3);
+    color: var(--color-text-tertiary);
 }
 .history-item {
     width: 100%;
@@ -982,6 +1056,20 @@ img { display: block; max-width: 100%; }
     overflow: hidden;
 }
 .toast-icon { flex-shrink: 0; }
+#toastContent { flex: 1; }
+.toast-undo {
+    flex-shrink: 0;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--color-accent);
+    background: var(--color-accent-100);
+    border: none;
+    border-radius: var(--radius-capsule);
+    padding: 4px 14px;
+    cursor: pointer;
+}
+.toast-undo:hover { background: var(--color-accent-200); }
 .toast-bar {
     position: absolute;
     bottom: 0;
@@ -989,6 +1077,53 @@ img { display: block; max-width: 100%; }
     height: 2px;
     background: var(--color-accent-700);
     animation: medgenToastBar 2800ms linear forwards;
+}
+
+/* ═══════════════════════════════════════
+   Wide desktop (≥1200px) — everything on one screen
+   STEP 01 becomes a full-width row; STEP 02 and STEP 03 sit side by side
+   under it; 產生結果 / 應備文件 / 複製紀錄 keep the right column. `.col-input`
+   dissolves (display: contents) so its three cards place straight onto the
+   grid without changing main.rs. Spacing is tightened just enough that a
+   1536×730 viewport (1080p at 125% scaling) needs no scrolling even with
+   the longest checklist (10 documents) — re-measure if cards get taller.
+   ═══════════════════════════════════════ */
+@media (min-width: 1200px) {
+    .app-layout {
+        max-width: 1560px;
+        display: grid;
+        grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 340px;
+        grid-template-rows: auto 1fr;
+        align-items: start;
+        gap: 14px;
+        padding: var(--space-4) var(--space-4) var(--space-3);
+    }
+    .col-input { display: contents; }
+    /* STEP 01 is a compact row in column 1 only — a full-width row gave a
+       three-character name a ~900px field. STEP 03 then runs the full
+       height of column 2. */
+    #nameCard { grid-column: 1; grid-row: 1; flex-direction: row; align-items: center; gap: var(--space-4); }
+    #nameCard .card-head { flex-shrink: 0; gap: var(--space-4); }
+    #nameCard .name-field { flex: 1; }
+    #categoryCard { grid-column: 1; grid-row: 2; }
+    #itemsCard { grid-column: 2; grid-row: 1 / span 2; }
+    .col-preview { grid-column: 3; grid-row: 1 / span 2; width: auto; gap: 14px; }
+    .app-layout .card:not(.history-card) { padding: 14px var(--space-4); gap: 8px; }
+    .doc-item { padding: 4px 0; }
+    #categoryCard .tabs-scroll { margin-bottom: 2px; }
+    .item-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* Tour panels: with every card on screen there is no room above or
+       below the tall ones, so these three open beside their target, over
+       a neighbouring card that isn't part of the step. */
+    #categoryCard > .tutorial-panel { top: 0; bottom: auto; left: calc(100% + 14px); }
+    #itemsCard > .tutorial-panel,
+    #docsCard > .tutorial-panel { top: 0; bottom: auto; left: auto; right: calc(100% + 14px); }
+    #categoryCard .cat-groups { gap: var(--space-3); }
+    #categoryCard .cat-subs { gap: 6px; }
+    #categoryCard .cat-sub { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: start; gap: var(--space-2); }
+    #categoryCard .cat-sub-title { padding-top: 9px; }
+    #categoryCard .cat-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+    #categoryCard .opt-btn, #itemsCard .opt-btn { padding-top: 8px; padding-bottom: 8px; }
 }
 
 /* ═══════════════════════════════════════
@@ -1017,6 +1152,12 @@ img { display: block; max-width: 100%; }
        keyboard hint and the 教學 button's label both drop out here. */
     .tutorial-keyhint { display: none; }
     .nav-btn-label { display: none; }
+    /* Phones: the 稱謂 switch drops to its own line under 編輯 / 已選擇
+       instead of squeezing the title. */
+    .card-title, .edit-btn, .tag { white-space: nowrap; }
+    .tag-group:has(.title-switch) { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+    .title-switch { order: 3; }
+    .nav-icon-btn:has(.nav-btn-label) { width: 36px; padding: 0; }
     .nav-tutorial-btn { width: 36px; padding: 0; }
     .nav-actions { gap: var(--space-2); }
 }
@@ -1047,7 +1188,7 @@ img { display: block; max-width: 100%; }
        22px on a card, a capsule on the mobile copy button. */
     outline: 3px solid var(--color-accent);
     outline-offset: 3px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14), 0 0 0 8px rgba(0, 136, 255, 0.20);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14), 0 0 0 8px rgba(0, 104, 204, 0.20);
     /* No background override here — every target already has its own opaque
        background (`.card`, `.btn-copy`, its `.mobile-bar` ancestor…), and
        forcing one here previously stomped colored buttons like the accent
@@ -1274,6 +1415,38 @@ img { display: block; max-width: 100%; }
    sits above the nav (50), mobile bar (60) and coach marks (600), below the
    toast (999) so the 已儲存 confirmation is never hidden.
    ═══════════════════════════════════════ */
+/* 稱謂 switch (護理師 / 護士) in STEP 02's head — a small segmented
+   control, shown only when the selected category names two titles. */
+.title-switch {
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-capsule);
+    background: var(--color-fill);
+}
+.title-switch-label {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+    padding: 0 6px 0 8px;
+}
+.title-switch-btn {
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border: none;
+    border-radius: var(--radius-capsule);
+    background: transparent;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+}
+.title-switch-btn.active {
+    background: #fff;
+    color: var(--color-accent);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
 .edit-btn {
     display: inline-flex;
     align-items: center;
@@ -1285,11 +1458,13 @@ img { display: block; max-width: 100%; }
     border: none;
     border-radius: var(--radius-capsule);
     background: transparent;
-    color: var(--color-accent);
+    /* Gray, not accent: editing the lists is an occasional admin task and
+       shouldn't compete with the options themselves. */
+    color: var(--color-text-secondary);
     cursor: pointer;
     transition: background 0.18s ease;
 }
-.edit-btn:hover:not(:disabled) { background: var(--color-fill); }
+.edit-btn:hover:not(:disabled) { background: var(--color-fill); color: var(--color-accent); }
 .edit-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .editor-backdrop {
@@ -1460,8 +1635,8 @@ select.editor-input:hover {
     animation: medgenPulseRing 0.9s ease-out 2;
 }
 @keyframes medgenPulseRing {
-    0% { box-shadow: 0 0 0 0 rgba(0, 136, 255, 0.45); }
-    100% { box-shadow: 0 0 0 16px rgba(0, 136, 255, 0); }
+    0% { box-shadow: 0 0 0 0 rgba(0, 104, 204, 0.45); }
+    100% { box-shadow: 0 0 0 16px rgba(0, 104, 204, 0); }
 }
 
 /* ═══════════════════════════════════════
