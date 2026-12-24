@@ -4,8 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="醫事人員執業異動文字產生器 — 快速產生醫事人員執業登記、停業、復業、歇業等異動申請文字。">
-    <!-- Security: Content Security Policy -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none';">
+    <!-- Security: Content Security Policy。Trunk 注入的 inline script 由
+         scripts/csp-hash.js（Trunk.toml 的 post_build hook）補上 sha256。 -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none';">
     <!-- Security: Control referrer information leakage -->
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <title>醫事人員執業異動文字產生器</title>
@@ -17,9 +18,6 @@
     <link data-trunk rel="copy-file" href="sw.js" />
     <link data-trunk rel="copy-file" href="register-sw.js" />
     <link data-trunk rel="copy-dir" href="icons" />
-    <!-- fonts.css (base64 Inter) is intentionally not linked: the iOS 27
-         design system's font stack is SF Pro → system-ui, so the 2 MB Inter
-         payload would be dead weight. Re-add this link if Inter comes back. -->
     <link data-trunk rel="css" href="style.css" />
 
     <link rel="icon" href="favicon.ico" type="image/x-icon">

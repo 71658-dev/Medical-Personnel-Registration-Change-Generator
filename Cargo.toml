@@ -8,25 +8,36 @@ yew = { version = "0.21.0", features = ["csr"] }
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = [
     "Clipboard",
-    "Navigator",
-    "Window",
+    "CompositionEvent",
     "Document",
-    "Storage",
+    "Element",
+    "Event",
+    "HtmlElement",
     "HtmlInputElement",
     "HtmlSelectElement",
+    "InputEvent",
     "KeyboardEvent",
-    "MouseEvent",
-    "ClipboardEvent",
-    "Element",
     "MediaQueryList",
-    "ScrollIntoViewOptions",
+    "MouseEvent",
+    "Navigator",
+    "Node",
+    "NodeList",
     "ScrollBehavior",
-    "ScrollLogicalPosition"
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
+    "Window",
 ] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
 gloo-storage = "0.3"
 gloo-timers = "0.3"
-gloo-utils = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
+
+# 體積優先：整支 WASM 要在首次載入時下載（839 → 526 KB）。
+# panic 在 wasm32-unknown-unknown 上本來就無法 unwind，abort 只是不再帶上
+# unwind 的程式碼。
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
