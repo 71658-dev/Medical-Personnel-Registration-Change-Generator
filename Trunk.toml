@@ -1,0 +1,8 @@
+# 建置後把 Trunk 注入的 inline script 以 sha256 寫進 CSP，讓 script-src
+# 不必放行 'unsafe-inline'。index.html 原始檔的 CSP 刻意是嚴格版：這個 hook
+# 若沒跑，程式會直接打不開，而不是悄悄帶著寬鬆的 CSP 上線。
+# 需要 Node.js（無任何 npm 相依）。
+[[hooks]]
+stage = "post_build"
+command = "node"
+command_arguments = ["scripts/csp-hash.js"]

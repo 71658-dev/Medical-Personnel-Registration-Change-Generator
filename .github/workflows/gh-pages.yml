@@ -5,15 +5,23 @@ on:
     branches:
       - main
       - master
+  # PR 只跑測試與建置，不部署（見 deploy job 的 if）
+  pull_request:
 
 # 預設只給唯讀；部署所需的 pages / id-token 權限只授予 deploy job，
 # build job（會執行第三方 action 與 build script）拿不到。
 permissions:
   contents: read
 
+# 部署共用一條佇列、不中斷；每個 PR 自成一組，新的 commit 取代舊的，
+# 才不會把排隊中的部署擠掉。
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # 必須符合你的 GitHub 儲存庫名稱，否則正式站的資源路徑全部 404
+  PUBLIC_URL: /Medical-Personnel-Registration-Change-Generator/
 
 jobs:
   build:
@@ -28,9 +36,30 @@ jobs:
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Unit tests
+        run: cargo test --locked
+
+      - name: Clippy
+        run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Security audit
+        # 有漏洞（或套件被 yank）才失敗。unmaintained / unsound 只列為警告：
+        # yew 0.21 帶進來的 anymap2、bincode、proc-macro-error 沒有可升級的版本。
+        # 直接從 crates.io 安裝固定版本；裝好的執行檔會由上面的 rust-cache 保留。
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit --deny yanked
 
       - name: Install Trunk
         uses: jetli/trunk-action@1346cc09eace4beb84e403e199a471346d4684c9 # v0.5.1
@@ -38,18 +67,43 @@ jobs:
           version: 'v0.22.1'
 
       - name: Build Project
-        # 這裡的 --public-url 必須符合你的 GitHub 儲存庫名稱
-        run: trunk build --release --public-url /Medical-Personnel-Registration-Change-Generator/
+        run: trunk build --release --locked --public-url "$PUBLIC_URL"
+
+      - name: Verify CSP
+        # 建置時的 hook 已寫入雜湊；這裡再確認要部署的檔案沒有放寬 CSP
+        run: node scripts/csp-hash.js --check dist/index.html
+
+      - name: End-to-end tests
+        # 直接測要部署的那一份 dist：server.js 以相同的子路徑供應
+        env:
+          BASE_PATH: ${{ env.PUBLIC_URL }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test --project=chromium
+
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Setup Pages
+        if: github.event_name == 'push'
         uses: actions/configure-pages@v6
 
       - name: Upload artifact
+        if: github.event_name == 'push'
         uses: actions/upload-pages-artifact@v5
         with:
           path: ./dist
 
   deploy:
+    # build 的任何一步（含測試）失敗就不會執行到這裡
+    if: github.event_name == 'push'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
