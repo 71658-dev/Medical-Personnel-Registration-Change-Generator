@@ -91,7 +91,7 @@ One deliberate deviation from a literal system port:
 
 ## Deployment
 
-`.github/workflows/gh-pages.yml` runs unit tests, clippy, `cargo audit`, the build, a CSP check and the Playwright chromium tests on every push to `main`/`master` and every PR; only pushes deploy, and only if all of it passes. The build uses a **hardcoded** `PUBLIC_URL` of `/Medical-Personnel-Registration-Change-Generator/`. This must match the GitHub repository name or all asset paths 404 in production.
+`.github/workflows/gh-pages.yml` runs unit tests, clippy, `cargo audit`, the build, a CSP check and the Playwright chromium tests on every push to `main` and every PR; only pushes deploy, and only if all of it passes. The build uses a **hardcoded** `PUBLIC_URL` of `/Medical-Personnel-Registration-Change-Generator/`. This must match the GitHub repository name or all asset paths 404 in production.
 
 ## Offline / service worker
 

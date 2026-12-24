@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - master
   # PR 只跑測試與建置，不部署（見 deploy job 的 if）
   pull_request:
 
