@@ -52,9 +52,8 @@ pub(crate) const DEFAULT_ITEMS: &[ItemDef] = &[
 ];
 
 /// One-line "when to pick this" hints under STEP 03's options, for people
-/// who don't yet know which 申請項目 fits. Keyed by stable id, so a relabel
-/// keeps its hint and user-added items simply have none. Keep each short
-/// enough to fit one line in the two-column grid (≈14 characters).
+/// who don't yet know which 申請項目 fits. Only defaults: the live text is
+/// `Item::hint`, editable in the 編輯 sheet. Keep each short enough to fit one line in the two-column grid (≈14 characters).
 pub(crate) const ITEM_HINTS: &[(&str, &str)] = &[
     ("register", "首次執業，或歇業後再執業"),
     ("suspend", "暫時不執業，日後回原機構"),
@@ -69,8 +68,9 @@ pub(crate) const ITEM_HINTS: &[(&str, &str)] = &[
     ("renew", "應更新日前 6 個月內申請"),
 ];
 
-pub(crate) fn item_hint(id: &str) -> Option<&'static str> {
-    ITEM_HINTS.iter().find(|(k, _)| *k == id).map(|(_, h)| *h)
+/// The built-in hint for a default item; empty when it has none.
+pub(crate) fn default_item_hint(id: &str) -> &'static str {
+    ITEM_HINTS.iter().find(|(k, _)| *k == id).map_or("", |(_, h)| *h)
 }
 
 /// Runtime 申請類別 — the user can add/edit/delete these (see the editor
@@ -106,6 +106,17 @@ pub(crate) struct Item {
     pub(crate) label: String,
     #[serde(default)]
     pub(crate) group: String,
+    /// 說明 — the line under the option. `None` only for lists saved before it
+    /// was editable, which `load_items` back-fills from `ITEM_HINTS`;
+    /// `Some("")` is a deliberate "no 說明".
+    #[serde(default)]
+    pub(crate) hint: Option<String>,
+}
+
+impl Item {
+    pub(crate) fn hint(&self) -> &str {
+        self.hint.as_deref().unwrap_or("")
+    }
 }
 
 pub(crate) fn default_categories() -> Vec<Category> {
@@ -123,7 +134,12 @@ pub(crate) fn default_categories() -> Vec<Category> {
 pub(crate) fn default_items() -> Vec<Item> {
     DEFAULT_ITEMS
         .iter()
-        .map(|i| Item { id: i.id.to_string(), label: i.label.to_string(), group: i.group.to_string() })
+        .map(|i| Item {
+            id: i.id.to_string(),
+            label: i.label.to_string(),
+            group: i.group.to_string(),
+            hint: Some(default_item_hint(i.id).to_string()),
+        })
         .collect()
 }
 
@@ -338,7 +354,8 @@ mod tests {
         }
         for (id, hint) in ITEM_HINTS {
             assert!(item(id), "{id}");
-            assert_eq!(item_hint(id), Some(*hint));
+            assert_eq!(default_item_hint(id), *hint);
+            assert!(hint.chars().count() <= crate::storage::MAX_HINT_CHARS, "{id}");
         }
         for c in ITEM_CONFLICTS {
             assert!(c.items.iter().all(|id| item(id)), "{:?}", c.items);

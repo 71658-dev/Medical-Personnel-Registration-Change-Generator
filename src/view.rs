@@ -505,8 +505,10 @@ impl App {
                                             </span>
                                             <span class="item-text">
                                                 <span class="item-label">{label_with_parens(&item.label)}</span>
-                                                {if let Some(hint) = item_hint(&item.id) {
-                                                    html! { <span class="item-hint">{hint}</span> }
+                                                {if !item.hint().is_empty() {
+                                                    // `title`: the wide layout cuts a long one off.
+                                                    let hint = item.hint().to_string();
+                                                    html! { <span class="item-hint" title={hint.clone()}>{hint}</span> }
                                                 } else {
                                                     html! {}
                                                 }}

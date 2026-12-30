@@ -1639,6 +1639,15 @@ select.editor-input:hover {
 }
 .editor-group-input { flex: 0 0 124px; width: 124px; }
 .editor-sub-input { flex: 0 0 104px; width: 104px; }
+/* 申請項目: 說明 takes a second line under 名稱 + 分類, so the rows need a
+   wider gap to read as pairs. */
+.editor-rows-hinted { gap: 14px; }
+.editor-hint-input { height: 36px; font-size: 13px; }
+@media (min-width: 520px) {
+    .editor-rows-hinted .editor-fields { flex-wrap: wrap; }
+    .editor-rows-hinted .editor-fields > .editor-input:first-child { flex: 1 1 0; }
+    .editor-hint-input { flex: 1 0 100%; }
+}
 .editor-row-actions { display: flex; gap: 2px; flex-shrink: 0; }
 .editor-icon-btn {
     width: 32px;
