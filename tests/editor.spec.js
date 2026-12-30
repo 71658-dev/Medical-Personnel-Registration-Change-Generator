@@ -44,6 +44,27 @@ test('儲存後選項與瀏覽器裡的清單都更新', async ({ app }) => {
   expect((await app.stored('medgen_items'))[0].label).toBe('改過的名稱');
 });
 
+test('說明可以修改、清空與新增', async ({ app }) => {
+  const hint = (n) => app.sheet.getByLabel(`第 ${n} 列說明`, { exact: true });
+  await expect(hint(1)).toHaveValue('首次執業，或歇業後再執業');
+  await hint(1).fill('改過的說明');
+  await hint(2).fill('');
+  await hint(12).fill('新加的說明');
+  await app.sheet.getByRole('button', { name: '儲存' }).click();
+  await expect(app.sheet).toHaveCount(0);
+
+  await app.page.reload();
+  await expect(app.item('執業(現歇業)登記').locator('.item-hint')).toHaveText('改過的說明');
+  await expect(app.item('停業登記').locator('.item-hint')).toHaveCount(0);
+  await expect(app.item('年資證明').locator('.item-hint')).toHaveText('新加的說明');
+
+  await app.page.locator('#itemsCard .edit-btn').click();
+  await app.sheet.getByRole('button', { name: '恢復預設' }).click();
+  await app.sheet.getByRole('button', { name: '儲存' }).click();
+  await expect(app.item('停業登記').locator('.item-hint')).toHaveText('暫時不執業，日後回原機構');
+  expect(await app.stored('medgen_items')).toBeNull();
+});
+
 test('Tab 與 Shift+Tab 都留在對話框內', async ({ app }) => {
   const inside = () => app.page.evaluate(() => !!document.activeElement.closest('.editor-sheet'));
   const count = await app.sheet.locator('button:enabled, input:enabled, select:enabled').count();

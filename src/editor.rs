@@ -13,6 +13,7 @@ pub(crate) enum EditorMsg {
     UpdateLabel(usize, String),
     UpdateGroup(usize, u32),
     UpdateSubgroup(usize, String),
+    UpdateHint(usize, String),
     MoveRow(usize, bool),
     AddGroup,
     RenameGroup(usize, String),
@@ -73,6 +74,8 @@ pub(crate) struct EditorRow {
     pub(crate) group: u32,
     // 子分類 (categories sheet only; always empty for items).
     pub(crate) subgroup: String,
+    // 說明 (items sheet only; always empty for categories).
+    pub(crate) hint: String,
 }
 
 /// One editable 科別 (categories sheet) or 分類 (items sheet). Rows point at
@@ -94,12 +97,12 @@ pub(crate) enum EditorFocus {
     Group,
 }
 
-/// What a draft amounts to: rows as `[id, label, group name, 子分類]`, plus the
-/// group order. Groups are compared by name because 恢復預設 hands out fresh
+/// What a draft amounts to: rows as `[id, label, group name, 子分類,
+/// 說明]`, plus the group order. Groups are compared by name because 恢復預設 hands out fresh
 /// keys, and text is trimmed because saving trims it.
 #[derive(PartialEq)]
 struct DraftContent {
-    rows: Vec<[String; 4]>,
+    rows: Vec<[String; 5]>,
     groups: Vec<String>,
 }
 
@@ -117,6 +120,8 @@ pub(crate) struct ValidRow {
     pub(crate) label: String,
     pub(crate) group: String,
     pub(crate) subgroup: String,
+    // 說明 (items sheet only; always empty for categories).
+    pub(crate) hint: String,
 }
 
 /// Draft state of the open editor sheet. Edits stay here until 儲存; leaving
@@ -141,19 +146,20 @@ pub(crate) struct EditorState {
 
 impl EditorState {
     /// Builds a draft, giving each group a key and pointing rows at it.
-    /// `rows` is `(id, label, group name, 子分類)`.
-    pub(crate) fn build<'a>(kind: EditorKind, rows: impl Iterator<Item = (&'a str, &'a str, &'a str, &'a str)>, groups: &[String]) -> Self {
+    /// `rows` is `[id, label, group name, 子分類, 說明]`.
+    pub(crate) fn build<'a>(kind: EditorKind, rows: impl Iterator<Item = [&'a str; 5]>, groups: &[String]) -> Self {
         let groups: Vec<EditorGroup> = groups
             .iter()
             .enumerate()
             .map(|(n, g)| EditorGroup { key: n as u32 + 1, name: g.clone(), original: Some(g.clone()) })
             .collect();
         let rows: Vec<EditorRow> = rows
-            .map(|(id, label, group, sub)| EditorRow {
+            .map(|[id, label, group, sub, hint]| EditorRow {
                 id: id.to_string(),
                 label: label.to_string(),
                 group: groups.iter().find(|g| g.name == group).map_or(0, |g| g.key),
                 subgroup: sub.to_string(),
+                hint: hint.to_string(),
             })
             .collect();
         let next_group_key = groups.len() as u32 + 1;
@@ -229,19 +235,23 @@ impl EditorState {
             if sub.chars().count() > MAX_GROUP_CHARS {
                 return Err(format!("子分類「{}」超過 {} 個字", sub, MAX_GROUP_CHARS));
             }
-            rows.push(ValidRow { id: row.id.clone(), label, group, subgroup: sub });
+            let hint = row.hint.trim().to_string();
+            if hint.chars().count() > MAX_HINT_CHARS {
+                return Err(format!("「{}」的說明超過 {} 個字", label, MAX_HINT_CHARS));
+            }
+            rows.push(ValidRow { id: row.id.clone(), label, group, subgroup: sub, hint });
         }
 
         Ok(ValidDraft { rows, groups: group_names.into_iter().map(|(_, name)| name).collect() })
     }
 
     pub(crate) fn for_categories(categories: &[Category], groups: &[String]) -> Self {
-        let rows = categories.iter().map(|c| (c.id.as_str(), c.label.as_str(), c.group.as_str(), c.sub()));
+        let rows = categories.iter().map(|c| [c.id.as_str(), c.label.as_str(), c.group.as_str(), c.sub(), ""]);
         Self::build(EditorKind::Categories, rows, groups)
     }
 
     pub(crate) fn for_items(items: &[Item], groups: &[String]) -> Self {
-        let rows = items.iter().map(|i| (i.id.as_str(), i.label.as_str(), i.group.as_str(), ""));
+        let rows = items.iter().map(|i| [i.id.as_str(), i.label.as_str(), i.group.as_str(), "", i.hint()]);
         Self::build(EditorKind::Items, rows, groups)
     }
 }
@@ -252,7 +262,13 @@ fn draft_content(rows: &[EditorRow], groups: &[EditorGroup]) -> DraftContent {
             .iter()
             .map(|r| {
                 let group = groups.iter().find(|g| g.key == r.group).map_or("", |g| g.name.trim());
-                [r.id.clone(), r.label.trim().to_string(), group.to_string(), r.subgroup.trim().to_string()]
+                [
+                    r.id.clone(),
+                    r.label.trim().to_string(),
+                    group.to_string(),
+                    r.subgroup.trim().to_string(),
+                    r.hint.trim().to_string(),
+                ]
             })
             .collect(),
         groups: groups.iter().map(|g| g.name.trim().to_string()).collect(),
@@ -334,6 +350,7 @@ impl App {
                     label: String::new(),
                     group,
                     subgroup: String::new(),
+                    hint: String::new(),
                 });
                 editor.error = None;
                 self.editor_focus_last = Some(EditorFocus::Row);
@@ -406,6 +423,14 @@ impl App {
                 let Some(editor) = self.editor.as_mut() else { return false };
                 if let Some(row) = editor.rows.get_mut(idx) {
                     row.subgroup = value;
+                }
+                editor.error = None;
+                true
+            }
+            EditorMsg::UpdateHint(idx, value) => {
+                let Some(editor) = self.editor.as_mut() else { return false };
+                if let Some(row) = editor.rows.get_mut(idx) {
+                    row.hint = value;
                 }
                 editor.error = None;
                 true
@@ -533,7 +558,7 @@ impl App {
             EditorKind::Items => {
                 self.items = rows
                     .into_iter()
-                    .map(|r| Item { id: r.id, label: r.label, group: r.group })
+                    .map(|r| Item { id: r.id, label: r.label, group: r.group, hint: Some(r.hint) })
                     .collect();
                 self.item_groups = groups;
                 if self.items == default_items() {
@@ -631,7 +656,7 @@ impl App {
                         {if is_categories {
                             "科別即上方的篩選頁籤，改名時其下的類別會一併跟著。"
                         } else {
-                            "分類即申請項目的分組標題，改名時其下的項目會一併跟著。自行新增的項目不會自動列出應備文件。"
+                            "分類即申請項目的分組標題，改名時其下的項目會一併跟著。說明是選項下方的小字，可留白，建議 12 字以內。自行新增的項目不會自動列出應備文件。"
                         }}
                     </p>
                     <div class="editor-body" inert={inert}>
@@ -720,7 +745,7 @@ impl App {
                     } else {
                         html! {}
                     }}
-                    <div class="editor-list editor-rows">
+                    <div class={if is_categories { "editor-list editor-rows" } else { "editor-list editor-rows editor-rows-hinted" }}>
                         {for editor.rows.iter().enumerate().map(|(idx, row)| {
                             html! {
                                 <div class="editor-row" key={row.id.clone()}>
@@ -778,7 +803,20 @@ impl App {
                                                 />
                                             }
                                         } else {
-                                            html! {}
+                                            html! {
+                                                <input
+                                                    type="text"
+                                                    class="input editor-input editor-hint-input"
+                                                    placeholder="說明（可留白）"
+                                                    aria-label={format!("第 {} 列說明", idx + 1)}
+                                                    maxlength={MAX_HINT_CHARS.to_string()}
+                                                    value={row.hint.clone()}
+                                                    oninput={ctx.link().callback(move |e: InputEvent| {
+                                                        let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+                                                        Msg::Editor(EditorMsg::UpdateHint(idx, input.value()))
+                                                    })}
+                                                />
+                                            }
                                         }}
                                     </div>
                                     <div class="editor-row-actions">
@@ -1007,9 +1045,9 @@ mod tests {
     fn draft() -> EditorState {
         let groups = vec!["醫政科".to_string(), "食藥科".to_string()];
         let rows = [
-            ("a", "醫師", "醫政科", "醫師類"),
-            ("b", "護理師(護士)", "醫政科", ""),
-            ("c", "藥師", "食藥科", "藥事"),
+            ["a", "醫師", "醫政科", "醫師類", ""],
+            ["b", "護理師(護士)", "醫政科", "", ""],
+            ["c", "藥師", "食藥科", "藥事", ""],
         ];
         EditorState::build(EditorKind::Categories, rows.into_iter(), &groups)
     }
@@ -1035,6 +1073,7 @@ mod tests {
                 label: "主治醫師".into(),
                 group: "醫事科".into(),
                 subgroup: "醫師類".into(),
+                hint: "".into(),
             }
         );
     }
@@ -1052,6 +1091,7 @@ mod tests {
         assert!(error_after(|d| d.rows[1].label = "字".repeat(MAX_LABEL_CHARS + 1)).contains("超過"));
         assert!(error_after(|d| d.rows[1].label = "(備註)".into()).contains("去掉括號"));
         assert!(error_after(|d| d.rows[1].subgroup = "字".repeat(MAX_GROUP_CHARS + 1)).contains("子分類"));
+        assert!(error_after(|d| d.rows[1].hint = "字".repeat(MAX_HINT_CHARS + 1)).contains("說明"));
         assert!(error_after(|d| d.rows[1].group = 0).contains("需要選擇科別"));
         assert!(error_after(|d| d.rows.clear()).contains("至少"));
     }
@@ -1074,6 +1114,11 @@ mod tests {
         assert!(d.is_dirty());
         d.rows[0].label = "醫師 ".into();
         assert!(!d.is_dirty(), "saving would trim the space away");
+
+        d.rows[0].hint = "說明".into();
+        assert!(d.is_dirty());
+        d.rows[0].hint = " ".into();
+        assert!(!d.is_dirty());
 
         d.rows.swap(0, 1);
         assert!(d.is_dirty());

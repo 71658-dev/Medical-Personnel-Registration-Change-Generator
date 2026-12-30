@@ -1,6 +1,6 @@
 //! LocalStorage 的鍵值、載入與驗證。
 
-use crate::data::{default_categories, default_items, Category, Item, DEFAULT_CATEGORIES, DEFAULT_ITEMS};
+use crate::data::{default_categories, default_item_hint, default_items, Category, Item, DEFAULT_CATEGORIES, DEFAULT_ITEMS};
 use gloo_storage::{LocalStorage, Storage};
 use std::collections::HashSet;
 
@@ -31,6 +31,8 @@ const MS_PER_DAY: i128 = 86_400_000;
 pub(crate) const MAX_LIST_LEN: usize = 100;
 pub(crate) const MAX_LABEL_CHARS: usize = 30;
 pub(crate) const MAX_GROUP_CHARS: usize = 10;
+/// 申請項目的說明.
+pub(crate) const MAX_HINT_CHARS: usize = 30;
 /// Ids are ASCII (`custom_<ms>_<n>` at most), so this one counts bytes.
 const MAX_ID_LEN: usize = 64;
 
@@ -149,6 +151,10 @@ fn validate_items(saved: Vec<Item>) -> Vec<Item> {
                     .find(|d| d.id == i.id)
                     .map_or(FALLBACK_ITEM_GROUP, |d| d.group)
                     .to_string();
+            }
+            // Likewise for a list saved before 說明 was editable.
+            if !i.hint.as_ref().is_some_and(|h| h.chars().count() <= MAX_HINT_CHARS) {
+                i.hint = Some(default_item_hint(&i.id).to_string());
             }
             i
         })
@@ -269,7 +275,7 @@ mod tests {
     }
 
     fn item(id: &str, label: &str, group: &str) -> Item {
-        Item { id: id.to_string(), label: label.to_string(), group: group.to_string() }
+        Item { id: id.to_string(), label: label.to_string(), group: group.to_string(), hint: Some(String::new()) }
     }
 
     fn strings(list: &[&str]) -> Vec<String> {
@@ -452,6 +458,21 @@ mod tests {
     }
 
     #[test]
+    fn item_hint_is_back_filled_only_when_absent_or_invalid() {
+        let with_hint = |id: &str, hint: Option<&str>| Item { hint: hint.map(str::to_string), ..item(id, id, "類") };
+        let saved = vec![
+            with_hint("name_change", None),
+            with_hint("suspend", Some("")),
+            with_hint("resume", Some("自訂說明")),
+            with_hint("custom_1_1", None),
+            with_hint("lost_reissue", Some(&"長".repeat(MAX_HINT_CHARS + 1))),
+        ];
+        let items = validate_items(saved);
+        let hints: Vec<_> = items.iter().map(Item::hint).collect();
+        assert_eq!(hints, ["申請人改名", "", "自訂說明", "", "執業執照遺失"]);
+    }
+
+    #[test]
     fn lists_are_capped() {
         let n = MAX_LIST_LEN + 1;
         let categories = (0..n).map(|n| category(&format!("c{n}"), "類別", "科", None)).collect();
@@ -474,6 +495,9 @@ mod tests {
 
         let row = [("id", "renew"), ("label", "到期換發")];
         let i = Item::deserialize(MapDeserializer::<_, Error>::new(row.into_iter())).unwrap();
-        assert_eq!(validate_items(vec![i])[0].group, "執照補換發");
+        assert_eq!(i.hint, None);
+        let i = &validate_items(vec![i])[0];
+        assert_eq!(i.group, "執照補換發");
+        assert_eq!(i.hint(), default_item_hint("renew"));
     }
 }
